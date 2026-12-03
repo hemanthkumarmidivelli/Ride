@@ -55,6 +55,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -309,6 +311,7 @@ fun TripsScreen(trips: TripRecorder, tracking: RideTracking, onClose: () -> Unit
                                 modifier = Modifier.fillMaxWidth()
                                     .clip(RoundedCornerShape(20.dp))
                                     .background(if (isSelected) DeckColors.Blue else DeckColors.Card)
+                                    .semantics { this.selected = isSelected }
                                     .hapticClickable(haptic = RideHaptic.Select) {
                                         selectedId = trip.id
                                         deleteFeedback = null

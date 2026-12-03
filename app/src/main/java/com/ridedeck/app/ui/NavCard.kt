@@ -1,5 +1,6 @@
 package com.ridedeck.app.ui
 
+import android.text.format.DateFormat
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -33,6 +34,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -42,9 +44,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import java.text.SimpleDateFormat
 import java.util.Date
-import java.util.Locale
 import com.ridedeck.app.R
 import com.ridedeck.app.data.LocationState
 import com.ridedeck.app.data.NavUi
@@ -71,6 +71,8 @@ fun NavCard(
     val shape = RoundedCornerShape(28.dp)
     // The card's static map tile follows the dashboard palette; the live mini map gets isDay below.
     val palette = LocalDeckPalette.current
+    val context = LocalContext.current
+    val timeFormat = remember(context) { DateFormat.getTimeFormat(context) }
     val maneuver = nav.route?.maneuvers?.getOrNull(nav.maneuverIndex)
     // Keep the nullable maneuver itself as the smart-cast source; deriving a Boolean separate
     // from the value made the later null check look redundant to the compiler.
@@ -102,6 +104,9 @@ fun NavCard(
                     Brush.verticalGradient(listOf(Color(0x99000000), Color.Transparent, Color.Transparent, Color(0x80000000)))
                 )
             )
+            // The live tiles are OpenFreeMap/OSM data: keep the attribution in the corner, above the
+            // pointer layer so its own tap opens the credit links instead of the map.
+            MapCredit(Modifier.align(Alignment.BottomEnd).padding(6.dp).testTag("nav-map-credit"))
         } else {
             MapBackdrop(palette.isDay)
             Box(
@@ -127,8 +132,8 @@ fun NavCard(
         ) {
             if (activeManeuver != null) {
                 val now by rememberNowMs()
-                val arrival = remember(nav.remainingS, now) {
-                    SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(now + nav.remainingS * 1000L))
+                val arrival = remember(nav.remainingS, now, timeFormat) {
+                    timeFormat.format(Date(now + nav.remainingS * 1000L))
                 }
                 NavGuidedContent(
                     icon = maneuverIcon(activeManeuver.type),
@@ -152,31 +157,54 @@ fun NavCard(
                     val quickActions = remember(places) {
                         places.filter { it.kind != PlaceKind.FAVORITE }.take(2)
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        quickActions.forEach { sp ->
-                            val label = stringResource(
-                                if (sp.kind == PlaceKind.HOME) R.string.go_home else R.string.go_work
-                            )
-                            val destination = sp.place.name.trim()
-                            val description = if (destination.isEmpty()) {
-                                label
-                            } else {
-                                stringResource(R.string.nav_quick_action_desc, label, destination)
+                    if (quickActions.isEmpty()) {
+                        // Nothing saved yet: explain the two ways in instead of leaving the card blank.
+                        Text(
+                            stringResource(R.string.nav_empty_hint),
+                            fontSize = cappedSp(15f),
+                            lineHeight = cappedSp(19f),
+                            color = palette.textSecondary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        PillButton(
+                            text = stringResource(R.string.nav_pick_on_map),
+                            color = if (palette.isDay) palette.cardHigh else Color(0x33FFFFFF),
+                            onClick = onOpenMap,
+                            modifier = Modifier.testTag("nav-pick-on-map"),
+                            textColor = palette.text,
+                            horizontalPadding = 14.dp,
+                            minHeight = 64.dp,
+                            fontSize = cappedSp(20f, maxScale = 1.2f),
+                            singleLine = true,
+                        )
+                    } else {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            quickActions.forEach { sp ->
+                                val label = stringResource(
+                                    if (sp.kind == PlaceKind.HOME) R.string.go_home else R.string.go_work
+                                )
+                                val destination = sp.place.name.trim()
+                                val description = if (destination.isEmpty()) {
+                                    label
+                                } else {
+                                    stringResource(R.string.nav_quick_action_desc, label, destination)
+                                }
+                                PillButton(
+                                    text = label,
+                                    color = if (palette.isDay) palette.cardHigh else Color(0x33FFFFFF),
+                                    onClick = { onGoTo(sp.place) },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag(if (sp.kind == PlaceKind.HOME) "nav-quick-home" else "nav-quick-work")
+                                        .semantics { contentDescription = description },
+                                    textColor = palette.text,
+                                    horizontalPadding = 8.dp,
+                                    minHeight = 64.dp,
+                                    fontSize = cappedSp(20f, maxScale = 1.2f),
+                                    singleLine = true,
+                                )
                             }
-                            PillButton(
-                                text = label,
-                                color = if (palette.isDay) palette.cardHigh else Color(0x33FFFFFF),
-                                onClick = { onGoTo(sp.place) },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag(if (sp.kind == PlaceKind.HOME) "nav-quick-home" else "nav-quick-work")
-                                    .semantics { contentDescription = description },
-                                textColor = palette.text,
-                                horizontalPadding = 8.dp,
-                                minHeight = 64.dp,
-                                fontSize = cappedSp(20f, maxScale = 1.2f),
-                                singleLine = true,
-                            )
                         }
                     }
                 }

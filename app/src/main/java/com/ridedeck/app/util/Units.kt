@@ -46,7 +46,4 @@ object Units {
     fun speed(kmh: Int): Int = UnitMath.speed(kmh, miles)
 
     fun distance(meters: Int): String = UnitMath.distance(meters, miles)
-
-    /** Valhalla `units` value for route texts. */
-    fun routingUnits(context: Context): String = if (Prefs.milesUnit(context)) "miles" else "kilometers"
 }

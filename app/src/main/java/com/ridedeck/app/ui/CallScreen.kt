@@ -1,5 +1,7 @@
 package com.ridedeck.app.ui
 
+import android.animation.ValueAnimator
+import android.text.format.DateFormat
 import com.ridedeck.app.util.Units
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -44,14 +46,16 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalLocale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import java.util.Date
-import java.text.SimpleDateFormat
 import com.ridedeck.app.data.NavUi
 import androidx.compose.runtime.setValue
 import androidx.compose.foundation.rememberScrollState
@@ -219,7 +223,7 @@ private fun TwoPane(
 /** Clock, speed and the next turn: what the dashboard shows, so a call does not blind the driver to the road. */
 @Composable
 private fun RideStrip(speedShown: Int?, nav: NavUi, call: CallState) {
-    val locale = LocalLocale.current.platformLocale
+    val context = LocalContext.current
     val now by produceState(System.currentTimeMillis()) {
         while (true) {
             value = System.currentTimeMillis()
@@ -232,7 +236,7 @@ private fun RideStrip(speedShown: Int?, nav: NavUi, call: CallState) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(20.dp),
     ) {
-        Text(SimpleDateFormat("HH:mm", locale).format(Date(now)), fontSize = cappedSp(26f, maxScale = 1.15f), fontWeight = FontWeight.Bold, color = Color.White)
+        Text(DateFormat.getTimeFormat(context).format(Date(now)), fontSize = cappedSp(26f, maxScale = 1.15f), fontWeight = FontWeight.Bold, color = Color.White)
         Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(if (speedShown != null) "${Units.speed(speedShown)}" else "--", fontSize = cappedSp(28f, maxScale = 1.15f), fontWeight = FontWeight.Bold, color = Color.White)
             Text(stringResource(if (Units.miles) R.string.speed_unit_mph else R.string.speed_unit), fontSize = cappedSp(15f, maxScale = 1.15f), color = DeckColors.Gray, modifier = Modifier.padding(bottom = 4.dp))
@@ -370,12 +374,19 @@ private fun InCallKeypad(onDigit: (Char) -> Unit, modifier: Modifier = Modifier)
 
 @Composable
 private fun Avatar(initial: String?, pulsing: Boolean) {
-    val pulse by rememberInfiniteTransition(label = "pulse").animateFloat(
-        initialValue = 1f, targetValue = 1.35f, label = "scale",
-        animationSpec = infiniteRepeatable(tween(1100), RepeatMode.Restart),
-    )
+    // A system with animations off ("remove animations") gets a still avatar; the infinite pulse
+    // would otherwise keep running against the driver's accessibility setting.
+    val animatorsEnabled = remember { ValueAnimator.areAnimatorsEnabled() }
+    val pulse = if (animatorsEnabled && pulsing) {
+        rememberInfiniteTransition(label = "pulse").animateFloat(
+            initialValue = 1f, targetValue = 1.35f, label = "scale",
+            animationSpec = infiniteRepeatable(tween(1100), RepeatMode.Restart),
+        ).value
+    } else {
+        1f
+    }
     Box(Modifier.size(120.dp), contentAlignment = Alignment.Center) {
-        if (pulsing) {
+        if (pulsing && animatorsEnabled) {
             Box(
                 Modifier.size(84.dp).scale(pulse).alpha((1.35f - pulse) * 1.6f).clip(CircleShape).background(DeckColors.Blue),
             )
@@ -420,6 +431,8 @@ private fun ToggleAction(icon: ImageVector, label: String, on: Boolean, onClick:
     Column(
         modifier = modifier.height(64.dp).clip(RoundedCornerShape(20.dp))
             .background(if (on) Color.White else Color(0x26FFFFFF))
+            // TalkBack gets the switch state, so a mute or route action can be checked without looking.
+            .semantics { toggleableState = ToggleableState(on) }
             .hapticClickable(haptic = if (on) RideHaptic.ToggleOff else RideHaptic.ToggleOn, onClick = onClick),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,

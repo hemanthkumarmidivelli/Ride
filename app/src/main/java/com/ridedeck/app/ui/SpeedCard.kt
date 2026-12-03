@@ -48,6 +48,8 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -113,7 +115,18 @@ fun SpeedCard(
     val narrow = isNarrowScreen()
     val ringPad = if (narrow) 12.dp else 20.dp
     val ringStroke = if (narrow) 22.dp else 26.dp
-    BoxWithConstraints(modifier = modifier.card().clickable(onClick = onClick), contentAlignment = Alignment.Center) {
+    // Over-limit is spoken as a state and shown as a small label beside the unit, never colour alone.
+    val over = !unknown && SpeedLimitMath.isOver(gps.speedKmh, limit)
+    val overLabel = stringResource(R.string.speed_over_label)
+    val overState = stringResource(R.string.speed_over_state)
+    val tripsHint = stringResource(R.string.speed_trips_hint)
+    val tripsAction = stringResource(R.string.speed_trips_action)
+    BoxWithConstraints(
+        modifier = modifier.card()
+            .semantics { if (over) stateDescription = overState }
+            .clickable(onClickLabel = tripsAction, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
         val density = LocalDensity.current
         val effScale = density.fontScale.coerceAtMost(1.15f)
         val labelHeightDp = with(density) { (labelLayouts.firstOrNull()?.size?.height ?: 0).toDp().value }
@@ -173,7 +186,19 @@ fun SpeedCard(
                 fontWeight = FontWeight.Bold,
                 color = if (unknown) palette.muted else if (SpeedLimitMath.isOver(gps.speedKmh, limit)) dangerColor(palette) else palette.text,
             )
-            Text(stringResource(if (Units.miles) R.string.speed_unit_mph else R.string.speed_unit), fontSize = cappedSp(22f), color = palette.muted, fontWeight = FontWeight.Medium)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(if (Units.miles) R.string.speed_unit_mph else R.string.speed_unit), fontSize = cappedSp(22f), color = palette.muted, fontWeight = FontWeight.Medium)
+                if (over) {
+                    Text(
+                        overLabel,
+                        fontSize = cappedSp(14f),
+                        fontWeight = FontWeight.Bold,
+                        color = dangerColor(palette),
+                        maxLines = 1,
+                        modifier = Modifier.padding(start = 8.dp),
+                    )
+                }
+            }
             if (!gps.hasFix && !locationGranted) {
                 Text(stringResource(R.string.speed_location_needed), fontSize = cappedSp(16f), color = warningColor(palette), modifier = Modifier.padding(top = 8.dp))
                 PillButton(
@@ -187,7 +212,18 @@ fun SpeedCard(
             }
         }
         if (onSos != null) SosButton(onSos, Modifier.align(Alignment.BottomStart).padding(16.dp))
-        if (limit != null) SpeedLimitSign(limit, Modifier.align(Alignment.TopEnd).padding(16.dp), size = 76.dp)
+        Column(Modifier.align(Alignment.TopEnd).padding(16.dp), horizontalAlignment = Alignment.End) {
+            // The card opens the trip history; the corner says so without competing with the limit sign.
+            Text(
+                tripsHint,
+                fontSize = cappedSp(13f),
+                fontWeight = FontWeight.Medium,
+                color = palette.muted,
+                maxLines = 1,
+                softWrap = false,
+            )
+            if (limit != null) SpeedLimitSign(limit, Modifier.padding(top = 8.dp), size = 76.dp)
+        }
     }
 }
 

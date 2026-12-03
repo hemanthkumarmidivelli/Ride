@@ -4,6 +4,8 @@ import android.graphics.Bitmap
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
@@ -37,11 +39,16 @@ import kotlinx.coroutines.withContext
 /**
  * The cover changes like a page turn: after "next" the old one leaves to the left and the new one comes
  * in from the right, after "previous" the other way round. [direction] is +1 for next, -1 for previous.
+ * With [reduce] the cover swaps without sliding.
  */
-fun trackTransition(direction: Int): ContentTransform =
-    // Slides only, both over the same time: a fade that ends sooner leaves a gap between the two covers.
-    slideInHorizontally(tween(SLIDE_MS)) { it * direction } togetherWith
-        slideOutHorizontally(tween(SLIDE_MS)) { -it * direction }
+fun trackTransition(direction: Int, reduce: Boolean = false): ContentTransform =
+    if (reduce) {
+        EnterTransition.None togetherWith ExitTransition.None
+    } else {
+        // Slides only, both over the same time: a fade that ends sooner leaves a gap between the two covers.
+        slideInHorizontally(tween(SLIDE_MS)) { it * direction } togetherWith
+            slideOutHorizontally(tween(SLIDE_MS)) { -it * direction }
+    }
 
 private const val SLIDE_MS = 380
 
@@ -62,6 +69,7 @@ fun TrackCover(
     iconSize: Dp,
 ) {
     val key = title to artist
+    val reduce = LocalReduceMotion.current
     // A launcher icon is not album art: players often send it for a moment while the real cover
     // loads, and on the dark card a transparent icon looks like the cover going black.
     val realArt = if (artIsPlaceholder) null else art
@@ -84,10 +92,10 @@ fun TrackCover(
     }
     AnimatedContent(
         targetState = shownKey,
-        transitionSpec = { trackTransition(direction()) },
+        transitionSpec = { trackTransition(direction(), reduce) },
         label = "cover",
     ) { shown ->
-        Crossfade(arts[shown], animationSpec = tween(300), label = "coverArt") { picture ->
+        Crossfade(arts[shown], animationSpec = tween(if (reduce) 0 else 300), label = "coverArt") { picture ->
             if (picture != null) {
                 Image(picture.asImageBitmap(), null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
             } else {
@@ -149,7 +157,7 @@ internal fun rememberMediaTint(state: MediaState, palette: DeckPalette): Color {
         computed.put(art, day, tint)
         value = tint
     }
-    return animateColorAsState(target, tween(600), label = "tint").value
+    return animateColorAsState(target, tween(if (LocalReduceMotion.current) 0 else 600), label = "tint").value
 }
 
 /** Remembers the palette result per artwork identity and day/night theme so recomposition is free. */

@@ -1,5 +1,12 @@
 package com.ridedeck.app.ui
 
+import android.Manifest
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.rememberScrollState
@@ -50,6 +57,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -70,6 +78,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.app.ActivityCompat
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.ridedeck.app.R
 import com.ridedeck.app.data.CallKind
 import com.ridedeck.app.data.Contact
@@ -104,6 +114,24 @@ fun PhoneScreen(
     var tab by remember(initialNumber) { mutableStateOf(if (initialNumber != null) PhoneTab.KEYPAD else PhoneTab.RECENTS) }
     val palette = LocalDeckPalette.current
     val narrow = isNarrowScreen()
+    val context = LocalContext.current
+    // Contacts denied permanently: asking again would be a silent no-op, so the only useful action
+    // is the app's own system page. Android reports no rationale both before the first ask and after
+    // "don't ask again", hence the recorded earlier ask.
+    val activity = remember(context) { context.findActivity() }
+    // Ask flow: the tap records the ask and freezes the decision for the duration of the dialog;
+    // the next resume after it (dialog result, or return from system settings) re-decides.
+    var askedOnce by remember { mutableStateOf(false) }
+    var askTick by remember { mutableIntStateOf(-1) }
+    var resumeTick by remember { mutableIntStateOf(0) }
+    LifecycleResumeEffect(Unit) {
+        resumeTick++
+        onPauseOrDispose {}
+    }
+    val permDeniedForGood = remember(hasAccess, askedOnce, resumeTick, askTick) {
+        !hasAccess && askedOnce && resumeTick > askTick && activity != null &&
+            phonebookPermissions().none { ActivityCompat.shouldShowRequestPermissionRationale(activity, it) }
+    }
     val dialerHintRow: @Composable () -> Unit = {
         DialerHint(onSetDialer = onSetDialer)
     }
@@ -144,7 +172,17 @@ fun PhoneScreen(
                     keypadLocked, initialNumber.orEmpty(), contacts, recents, onDial,
                     footer = if (dialerHint && !narrow) dialerHintRow else null,
                 )
-                !hasAccess -> Notice(stringResource(R.string.phone_need_perm), stringResource(R.string.phone_allow), onGrantAccess)
+                !hasAccess -> if (permDeniedForGood) {
+                    Notice(stringResource(R.string.phone_perm_denied_body), stringResource(R.string.action_open_settings)) {
+                        context.openAppSettings()
+                    }
+                } else {
+                    Notice(stringResource(R.string.phone_need_perm), stringResource(R.string.phone_allow)) {
+                        askedOnce = true
+                        askTick = resumeTick
+                        onGrantAccess()
+                    }
+                }
                 tab == PhoneTab.RECENTS -> RecentsList(recents, onDial) { tab = PhoneTab.KEYPAD }
                 else -> ContactsList(contacts, onDial) { tab = PhoneTab.KEYPAD }
             }
@@ -284,7 +322,7 @@ private fun PagedList(content: androidx.compose.foundation.lazy.LazyListScope.(L
                 ) {
                     content(state)
                 }
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.width(if (isNarrowScreen()) 44.dp else 56.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.width(if (isNarrowScreen()) 64.dp else 56.dp)) {
                     listOf(Icons.Rounded.KeyboardArrowUp to -1, Icons.Rounded.KeyboardArrowDown to 1).forEach { (icon, dir) ->
                         val description = stringResource(if (dir < 0) R.string.list_page_up else R.string.list_page_down)
                         Box(
@@ -524,3 +562,23 @@ private fun whenLabel(atMs: Long): String {
 /** Enabled green call actions use black; a disabled call button keeps the muted foreground. */
 internal fun phoneCallForeground(enabled: Boolean, muted: Color): Color =
     if (enabled) Color.Black else muted
+
+/** The host activity behind the Compose context, needed for the permission rationale query. */
+private fun Context.findActivity(): Activity? {
+    var candidate: Context = this
+    while (candidate is ContextWrapper) {
+        if (candidate is Activity) return candidate
+        candidate = candidate.baseContext
+    }
+    return null
+}
+
+/** The app's own system page: the only place a permanently denied permission can be granted. */
+private fun Context.openAppSettings() {
+    runCatching {
+        startActivity(
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
+    }
+}

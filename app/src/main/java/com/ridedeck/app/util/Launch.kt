@@ -24,7 +24,15 @@ object ExternalNav {
     }
 }
 
-fun Context.installedNavApps(): List<NavApp> = NAV_APPS.filter { isInstalled(it.packageName) && ExternalNav.uri(it.packageName, 0.0, 0.0) != null }
+fun Context.installedNavApps(): List<NavApp> = NAV_APPS
+    .filter { isInstalled(it.packageName) && ExternalNav.uri(it.packageName, 0.0, 0.0) != null }
+    .map { app -> app.copy(label = appLabel(app.packageName) ?: app.label) }
+
+/** The name Android shows for the app, localized by the system; null when it cannot be read. */
+private fun Context.appLabel(pkg: String): String? =
+    runCatching { packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString() }
+        .getOrNull()
+        ?.takeIf { it.isNotBlank() }
 
 fun Context.startExternalNav(app: NavApp, lat: Double, lon: Double): Boolean {
     val uri = ExternalNav.uri(app.packageName, lat, lon) ?: return false

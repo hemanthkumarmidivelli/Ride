@@ -71,7 +71,9 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -212,7 +214,7 @@ fun SettingsScreen(
                     modifier = Modifier.size(72.dp).clip(CircleShape).background(DeckColors.CardHigh)
                         .hapticClickable(onClick = onClose),
                     contentAlignment = Alignment.Center,
-                ) { Icon(Icons.Rounded.Close, null, tint = palette.text, modifier = Modifier.size(32.dp)) }
+                ) { Icon(Icons.Rounded.Close, stringResource(R.string.sos_action_close), tint = palette.text, modifier = Modifier.size(32.dp)) }
             }
 
             // The rail is the only navigation; one line of 64 dp targets, scrollable on any width.
@@ -452,7 +454,10 @@ fun ThemeRow(mode: ThemeMode, onSelect: (ThemeMode) -> Unit) {
                     stringResource(label),
                     if (m == mode) DeckColors.Blue else palette.cardHigh,
                     { onSelect(m) },
-                    Modifier.weight(1f),
+                    Modifier.weight(1f).semantics {
+                        role = Role.RadioButton
+                        this.selected = m == mode
+                    },
                     textColor = if (m == mode) Color.White else palette.text,
                     horizontalPadding = 8.dp,
                     fontSize = 16.sp,
@@ -489,6 +494,10 @@ fun ChoiceRow(title: String, description: String, choices: List<Pair<String, Boo
                     Box(
                         modifier = Modifier.weight(1f).height(64.dp).clip(RoundedCornerShape(32.dp))
                             .background(if (selected) DeckColors.Blue else palette.cardHigh)
+                            .semantics {
+                                role = Role.RadioButton
+                                this.selected = selected
+                            }
                             .hapticClickable(haptic = RideHaptic.Select) { onSelect(i) }.padding(horizontal = 4.dp),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -564,6 +573,16 @@ fun VoiceControlsRow(speechRate: Float, onSpeechRate: (Float) -> Unit) {
     }
 }
 
+/** Swatch order matches MARKER_COLORS; the labels come from the shared marker colour strings. */
+private val MARKER_COLOR_LABELS = listOf(
+    R.string.marker_color_blue,    // 0xFF0A84FF
+    R.string.marker_color_green,   // 0xFF30D158
+    R.string.marker_color_amber,   // 0xFFFF9F0A
+    R.string.marker_color_red,     // 0xFFFF453A
+    R.string.marker_color_violet,  // 0xFFBF5AF2
+    R.string.marker_color_white,   // 0xFFF2F2F7
+)
+
 @Composable
 fun MarkerRow() {
     val palette = LocalDeckPalette.current
@@ -585,6 +604,10 @@ fun MarkerRow() {
                 Column(
                     modifier = Modifier.weight(1f).clip(RoundedCornerShape(16.dp))
                         .background(if (picked) DeckColors.Blue else palette.cardHigh)
+                        .semantics {
+                            role = Role.RadioButton
+                            this.selected = picked
+                        }
                         .hapticClickable(haptic = RideHaptic.Select) { MarkerStyle.set(context, look.copy(shape = shape)) }
                         .padding(vertical = 10.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -603,14 +626,26 @@ fun MarkerRow() {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             MARKER_COLORS.forEachIndexed { i, argb ->
+                val picked = i == look.colorIndex
+                val name = stringResource(MARKER_COLOR_LABELS[i])
                 Box(
                     modifier = Modifier.size(64.dp).clip(CircleShape)
+                        .semantics {
+                            role = Role.RadioButton
+                            this.selected = picked
+                            contentDescription = name
+                        }
                         .hapticClickable(haptic = RideHaptic.Select) { MarkerStyle.set(context, look.copy(colorIndex = i)) },
                     contentAlignment = Alignment.Center,
                 ) {
                     Box(
                         modifier = Modifier.size(46.dp).clip(CircleShape).background(Color(argb))
-                            .then(if (i == look.colorIndex) Modifier.border(4.dp, palette.text, CircleShape) else Modifier),
+                            .then(
+                                // Accent ring with a white outer hairline: visible on the white
+                                // swatch (blue ring) and on the blue swatch (white edge).
+                                if (picked) Modifier.border(4.dp, DeckColors.Blue, CircleShape).border(1.dp, Color.White, CircleShape)
+                                else Modifier,
+                            ),
                     )
                 }
             }

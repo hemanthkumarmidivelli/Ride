@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.res.Configuration
 import android.media.AudioManager
 import android.os.SystemClock
+import com.ridedeck.app.BuildConfig
 import com.ridedeck.app.service.CallBridge
 import com.ridedeck.app.util.Prefs
 import com.ridedeck.app.util.Units
@@ -123,12 +124,14 @@ class RideNavigation(
         val routeChoicesAtStart = nav.userRouteChoiceCount()
         var wasGuiding = false
         scope.launch { geometryCommands.run() }
-        DebugSim.hook = { route, multiplier ->
-            val speed = 16.0
-            val noise = if (multiplier <= 1) 0.0 else 4.0
-            tracking.location.simulate(RouteSimulator.fixes(route, RouteSimulator.Plan(speedMps = speed, noiseM = noise)), multiplier)
+        if (BuildConfig.DEBUG) {
+            DebugSim.hook = { route, multiplier ->
+                val speed = 16.0
+                val noise = if (multiplier <= 1) 0.0 else 4.0
+                tracking.location.simulate(RouteSimulator.fixes(route, RouteSimulator.Plan(speedMps = speed, noiseM = noise)), multiplier)
+            }
+            DebugSim.stopHook = { tracking.location.stopSimulation() }
         }
-        DebugSim.stopHook = { tracking.location.stopSimulation() }
         scope.launch {
             // Route options are part of the snapshot: an option change during guidance persists immediately.
             combine(nav.ui, nav.options) { ui, options -> ActiveTripSnapshot.from(ui, options) }.distinctUntilChanged().collect { snapshot ->

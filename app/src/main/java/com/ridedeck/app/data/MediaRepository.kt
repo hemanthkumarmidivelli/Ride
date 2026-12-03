@@ -23,8 +23,16 @@ import com.ridedeck.app.util.MUSIC_APPS
 import com.ridedeck.app.util.Prefs
 import com.ridedeck.app.util.isInstalled
 import com.ridedeck.app.util.launchPackage
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
 
 data class MediaState(
     val hasAccess: Boolean = false,
@@ -80,6 +88,16 @@ class MediaRepository(private val context: Context) {
     private var controller: MediaController? = null
     private var registered = false
 
+    private val artScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private var artJob: Job? = null
+    // Main-thread confined: the track the cached cover belongs to, and whether its cover was already resolved.
+    private var artKey: String? = null
+    private var artResolvedKey: String? = null
+    private var artCache: Bitmap? = null
+    private var artCachePlaceholder = false
+
+    private data class ResolvedArt(val bitmap: Bitmap?, val placeholder: Boolean)
+
     private val callback = object : MediaController.Callback() {
         override fun onMetadataChanged(metadata: MediaMetadata?) = publish()
         override fun onPlaybackStateChanged(state: PlaybackState?) = publish()
@@ -110,6 +128,7 @@ class MediaRepository(private val context: Context) {
                 controller = null
                 registered = false
             }
+            clearArt()
             _state.value = MediaState(hasAccess = false)
             return
         }
@@ -143,35 +162,111 @@ class MediaRepository(private val context: Context) {
         controller?.unregisterCallback(callback)
         controller = null
         registered = false
+        clearArt()
         _state.value = MediaState()
     }
 
     private fun publish() {
         val c = controller
         if (c == null) {
+            clearArt()
             _state.value = MediaState(hasAccess = true)
             return
         }
         if (Prefs.lastMusicApp(context) != c.packageName) Prefs.setLastMusicApp(context, c.packageName)
         val meta = c.metadata
-        val albumArt = meta?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
-            ?: meta?.getBitmap(MediaMetadata.METADATA_KEY_ART)
-        val art = albumArt ?: meta?.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON)
+        val title = meta?.getString(MediaMetadata.METADATA_KEY_TITLE).orEmpty()
+        val artist = meta?.getString(MediaMetadata.METADATA_KEY_ARTIST).orEmpty()
+        val durationMs = meta?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0
+        val key = artKeyOf(c.packageName, meta, title, artist, durationMs)
+        if (key != artKey) {
+            artJob?.cancel()
+            artJob = null
+            artKey = key
+            artResolvedKey = null
+            artCache = null
+            artCachePlaceholder = false
+        }
+        val resolved = artResolvedKey == key
         _state.value = MediaState(
             hasAccess = true,
             hasSession = true,
-            title = meta?.getString(MediaMetadata.METADATA_KEY_TITLE).orEmpty(),
-            artist = meta?.getString(MediaMetadata.METADATA_KEY_ARTIST).orEmpty(),
-            art = art,
+            title = title,
+            artist = artist,
+            art = if (resolved) artCache else null,
             // The app icon is not album artwork: it must not tint the card while the real cover loads.
-            artIsPlaceholder = albumArt == null && art != null,
+            artIsPlaceholder = resolved && artCachePlaceholder,
             playing = c.playbackState?.state == PlaybackState.STATE_PLAYING,
             packageName = c.packageName,
-            durationMs = meta?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0,
+            durationMs = durationMs,
             positionMs = c.playbackState?.position ?: 0,
             positionAt = c.playbackState?.lastPositionUpdateTime ?: 0,
             speed = c.playbackState?.playbackSpeed ?: 1f,
         )
+        if (!resolved) resolveArt(meta, key)
+    }
+
+    /** Reads and downscales the cover away from the main thread; the result only lands if [key] is still current. */
+    private fun resolveArt(meta: MediaMetadata?, key: String) {
+        if (artJob?.isActive == true) return
+        artJob = artScope.launch {
+            val resolved = withContext(Dispatchers.IO) {
+                runCatching {
+                    val albumArt = meta?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
+                        ?: meta?.getBitmap(MediaMetadata.METADATA_KEY_ART)
+                    val source = albumArt ?: meta?.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON)
+                        ?: return@runCatching ResolvedArt(null, false)
+                    withContext(Dispatchers.Default) {
+                        ResolvedArt(scaleCover(source), placeholder = albumArt == null)
+                    }
+                }.getOrDefault(ResolvedArt(null, false))
+            }
+            withContext(Dispatchers.Main) {
+                if (artKey != key) return@withContext
+                artCache = resolved.bitmap
+                artCachePlaceholder = resolved.placeholder
+                artResolvedKey = key
+                _state.update { it.copy(art = resolved.bitmap, artIsPlaceholder = resolved.placeholder) }
+            }
+        }
+    }
+
+    private fun scaleCover(source: Bitmap): Bitmap {
+        val longest = maxOf(source.width, source.height)
+        if (longest <= MAX_COVER_PX) return source
+        val ratio = MAX_COVER_PX.toFloat() / longest
+        val width = (source.width * ratio).roundToInt().coerceAtLeast(1)
+        val height = (source.height * ratio).roundToInt().coerceAtLeast(1)
+        return runCatching { Bitmap.createScaledBitmap(source, width, height, true) }.getOrDefault(source)
+    }
+
+    private fun artKeyOf(
+        packageName: String,
+        meta: MediaMetadata?,
+        title: String,
+        artist: String,
+        durationMs: Long,
+    ): String = buildString {
+        append(packageName).append('\u001f')
+        append(title).append('\u001f')
+        append(artist).append('\u001f')
+        append(meta?.getString(MediaMetadata.METADATA_KEY_ALBUM)).append('\u001f')
+        append(durationMs).append('\u001f')
+        append(meta?.getString(MediaMetadata.METADATA_KEY_ALBUM_ART_URI)).append('\u001f')
+        append(meta?.getString(MediaMetadata.METADATA_KEY_ART_URI)).append('\u001f')
+        // Presence flags let a player add art to the same track after the first metadata event.
+        append(meta?.containsKey(MediaMetadata.METADATA_KEY_ALBUM_ART)).append('\u001f')
+        append(meta?.containsKey(MediaMetadata.METADATA_KEY_ART)).append('\u001f')
+        append(meta?.containsKey(MediaMetadata.METADATA_KEY_DISPLAY_ICON))
+    }
+
+    private fun clearArt() {
+        artJob?.cancel()
+        artJob = null
+        artKey = null
+        artResolvedKey = null
+        artCache = null
+        artCachePlaceholder = false
     }
 
     fun togglePlay() {
@@ -273,5 +368,7 @@ class MediaRepository(private val context: Context) {
     private companion object {
         const val WAKE_WAIT_MS = 2500L
         const val LAUNCH_PLAY_DELAY_MS = 2500L
+        /** Covers are drawn at most a few hundred pixels wide; downscale the player's bitmap before caching it. */
+        const val MAX_COVER_PX = 512
     }
 }

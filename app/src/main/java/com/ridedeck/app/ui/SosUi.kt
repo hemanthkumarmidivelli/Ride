@@ -42,6 +42,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -66,12 +67,15 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -354,6 +358,8 @@ fun SosSettingsCard(
 ) {
     val context = LocalContext.current
     val palette = LocalDeckPalette.current
+    // Removing an emergency contact is destructive; the removal happens only after the dialog.
+    var contactToRemove by remember { mutableStateOf<SosContact?>(null) }
     var smsOk by remember { mutableStateOf(context.hasPermission(Manifest.permission.SEND_SMS)) }
     // A denied request that no longer shows a rationale can only be fixed in the system settings.
     var smsAsked by remember { mutableStateOf(Prefs.sosSmsAsked(context)) }
@@ -427,7 +433,7 @@ fun SosSettingsCard(
                     Text(c.name, fontSize = 18.sp, color = palette.text, fontWeight = FontWeight.Medium)
                     Text(c.number, fontSize = 14.sp, color = palette.muted)
                 }
-                PillButton(stringResource(R.string.sos_remove), palette.cardHigh, { onRemove(c) }, textColor = palette.text)
+                PillButton(stringResource(R.string.sos_remove), palette.cardHigh, { contactToRemove = c }, textColor = palette.text)
             }
         }
         if (contacts.size < SosMath.MAX_CONTACTS) {
@@ -497,6 +503,45 @@ fun SosSettingsCard(
         SosToggle(stringResource(R.string.sos_button_title), stringResource(R.string.sos_button_desc), buttonEnabled && ready, ready, onButtonEnabled)
         PillButton(stringResource(R.string.sos_test), palette.cardHigh, onTest, textColor = palette.text)
     }
+
+    val pendingContact = contactToRemove
+    if (pendingContact != null) {
+        AlertDialog(
+            onDismissRequest = { contactToRemove = null },
+            title = { Text(stringResource(R.string.sos_remove_confirm_title)) },
+            text = {
+                val label = listOfNotNull(
+                    pendingContact.name.takeIf { it.isNotBlank() },
+                    pendingContact.number.takeIf { it.isNotBlank() },
+                ).joinToString(" · ")
+                if (label.isNotBlank()) Text(label)
+            },
+            confirmButton = {
+                PillButton(
+                    text = stringResource(R.string.delete_place_action),
+                    color = DeckColors.Red,
+                    onClick = {
+                        onRemove(pendingContact)
+                        contactToRemove = null
+                    },
+                    horizontalPadding = 20.dp,
+                    minHeight = 64.dp,
+                    singleLine = true,
+                )
+            },
+            dismissButton = {
+                PillButton(
+                    text = stringResource(R.string.stop_confirm_cancel),
+                    color = DeckColors.PanelHigh,
+                    onClick = { contactToRemove = null },
+                    textColor = Color.White,
+                    horizontalPadding = 20.dp,
+                    minHeight = 64.dp,
+                    singleLine = true,
+                )
+            },
+        )
+    }
 }
 
 /** The Activity behind a (possibly wrapped) Compose context, or null when there is none. */
@@ -535,12 +580,30 @@ private fun Context.openAppSettings() {
 @Composable
 private fun SosToggle(title: String, desc: String, checked: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit) {
     val palette = LocalDeckPalette.current
-    Row(verticalAlignment = Alignment.CenterVertically) {
+    // ToggleRow pattern: the whole row is the single >=64 dp toggle target, the switch is decorative
+    // (onCheckedChange = null) so one tap cannot toggle twice or create a second focus node.
+    Row(
+        modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .hapticClickable(
+                enabled = enabled, role = Role.Switch,
+                haptic = if (checked) RideHaptic.ToggleOff else RideHaptic.ToggleOn,
+            ) {
+                onChange(!checked)
+            }
+            .semantics { toggleableState = ToggleableState(checked) },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         Column(modifier = Modifier.weight(1f)) {
             Text(title, fontSize = 18.sp, color = palette.text, fontWeight = FontWeight.Medium)
             Text(desc, fontSize = 14.sp, color = palette.muted)
         }
-        Switch(checked = checked, onCheckedChange = onChange, enabled = enabled)
+        Switch(
+            checked = checked,
+            onCheckedChange = null,
+            enabled = enabled,
+            modifier = Modifier.semantics { if (!enabled) disabled() },
+        )
     }
 }
 

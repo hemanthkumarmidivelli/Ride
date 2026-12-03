@@ -69,6 +69,7 @@ fun MediaCard(
     onResumeLast: () -> Unit = { media.resumeLast() },
 ) {
     val palette = LocalDeckPalette.current
+    val reduce = LocalReduceMotion.current
     val tint = rememberMediaTint(state, palette)
     Box(
         modifier = modifier
@@ -83,13 +84,26 @@ fun MediaCard(
                 button = stringResource(R.string.grant_access),
                 onClick = onGrantAccess,
             )
-            // Nothing running: one tap starts the last music app where it stopped.
-            !state.hasSession -> Prompt(
-                text = stringResource(R.string.media_not_playing),
-                hint = stringResource(R.string.media_empty_hint),
-                button = stringResource(R.string.play),
-                onClick = onResumeLast,
-            )
+            // Nothing running: one tap starts the last music app where it stopped. With no compatible
+            // player installed there is nothing to resume, so say that instead of offering a dead button.
+            !state.hasSession -> {
+                val canResume = remember(media) { media.canResumeLast() }
+                if (canResume) {
+                    Prompt(
+                        text = stringResource(R.string.media_not_playing),
+                        hint = stringResource(R.string.media_empty_hint),
+                        button = stringResource(R.string.play),
+                        onClick = onResumeLast,
+                    )
+                } else {
+                    Prompt(
+                        text = stringResource(R.string.media_no_player),
+                        hint = null,
+                        button = null,
+                        onClick = {},
+                    )
+                }
+            }
             else -> Column(
                 modifier = Modifier.fillMaxSize().padding(16.dp),
                 verticalArrangement = Arrangement.SpaceBetween,
@@ -100,7 +114,7 @@ fun MediaCard(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     // The cover slides like on the music screen; it also breathes a little while music plays.
-                    val coverScale by animateFloatAsState(if (state.playing) 1f else 0.92f, spring(stiffness = Spring.StiffnessLow), label = "cover")
+                    val coverScale by animateFloatAsState(if (state.playing || reduce) 1f else 0.92f, spring(stiffness = Spring.StiffnessLow), label = "cover")
                     Box(
                         modifier = Modifier.size(68.dp).graphicsLayer { scaleX = coverScale; scaleY = coverScale }
                             .clip(RoundedCornerShape(16.dp)).background(DeckColors.CardHigh),
@@ -110,7 +124,7 @@ fun MediaCard(
                     }
                     AnimatedContent(
                         targetState = state.title to state.artist,
-                        transitionSpec = { trackTransition(media.skipDirection) },
+                        transitionSpec = { trackTransition(media.skipDirection, reduce) },
                         modifier = Modifier.weight(1f).padding(start = 14.dp),
                         label = "cardTitle",
                     ) { (title, artist) ->
@@ -165,6 +179,7 @@ private fun ControlButton(
     haptic: RideHaptic = RideHaptic.Tap,
     onClick: () -> Unit,
 ) {
+    val reduce = LocalReduceMotion.current
     Box(
         modifier = Modifier
             .pressClickable(haptic = haptic, onClick = onClick)
@@ -173,14 +188,14 @@ private fun ControlButton(
             .background(if (filled) LocalDeckPalette.current.strong else if (soft) LocalDeckPalette.current.track else Color.Transparent),
         contentAlignment = Alignment.Center,
     ) {
-        Crossfade(icon, animationSpec = tween(200), label = "icon") { shown ->
+        Crossfade(icon, animationSpec = tween(if (reduce) 0 else 200), label = "icon") { shown ->
             Icon(shown, description, tint = if (filled) LocalDeckPalette.current.onStrong else LocalDeckPalette.current.text, modifier = Modifier.size((size * 0.62f).dp))
         }
     }
 }
 
 @Composable
-private fun Prompt(text: String, hint: String?, button: String, onClick: () -> Unit) {
+private fun Prompt(text: String, hint: String?, button: String?, onClick: () -> Unit) {
     val palette = LocalDeckPalette.current
     Column(
         modifier = Modifier.fillMaxSize().padding(16.dp),
@@ -206,12 +221,14 @@ private fun Prompt(text: String, hint: String?, button: String, onClick: () -> U
                 }
             }
         }
-        Spacer(Modifier.size(8.dp))
-        PillButton(
-            button, DeckColors.Blue, onClick,
-            horizontalPadding = 20.dp, minHeight = 72.dp,
-            fontSize = cappedSp(20f, maxScale = 1.25f), singleLine = true,
-        )
+        if (button != null) {
+            Spacer(Modifier.size(8.dp))
+            PillButton(
+                button, DeckColors.Blue, onClick,
+                horizontalPadding = 20.dp, minHeight = 72.dp,
+                fontSize = cappedSp(20f, maxScale = 1.25f), singleLine = true,
+            )
+        }
     }
 }
 

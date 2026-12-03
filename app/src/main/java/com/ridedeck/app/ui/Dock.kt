@@ -36,6 +36,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.ridedeck.app.data.BatteryState
@@ -87,7 +88,13 @@ private fun DockTile(
     val ring by animateColorAsState(if (active) Color.White else Color.Transparent, tween(150), label = "dockRing")
     Box(
         modifier = Modifier
-            .pressClickable(haptic = RideHaptic.Select, onClick = onClick)
+            // Every tile is a selectable tab: role and selected state live on the same node as its click.
+            .pressClickable(
+                haptic = RideHaptic.Select,
+                role = Role.Tab,
+                selected = active,
+                onClick = onClick,
+            )
             .size(tile)
             .clip(RoundedCornerShape(18.dp))
             .border(3.dp, ring, RoundedCornerShape(18.dp))

@@ -26,6 +26,7 @@ import androidx.compose.material3.Surface
 import android.Manifest
 import android.widget.Toast
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -113,6 +114,8 @@ fun DashboardScreen(vm: DashboardViewModel) {
     val thermal by vm.thermal.state.collectAsStateWithLifecycle()
     // A hot phone slows the maps down; the guard lives in ThermalGuard.
     val lowPower = thermal.lowPower
+    // "Remove animations" joins the thermal signal: every deck animation reads the same combined value.
+    val reduceMotion = lowPower || rememberSystemReduceMotion()
     val thermalOn by vm.thermalEnabled.collectAsStateWithLifecycle()
     var heatDismissed by remember { mutableStateOf(false) }
     LaunchedEffect(thermal.warn) { if (!thermal.warn) heatDismissed = false }
@@ -285,10 +288,11 @@ fun DashboardScreen(vm: DashboardViewModel) {
     BackHandler(enabled = sosUi.phase != SosPhase.IDLE) { if (sosUi.phase != SosPhase.COUNTDOWN) vm.sos.dismiss() }
 
     Surface(color = Color.Transparent, modifier = Modifier.fillMaxSize().background(LocalDeckPalette.current.wallpaper)) {
+        CompositionLocalProvider(LocalReduceMotion provides reduceMotion) {
         Box(modifier = Modifier.fillMaxSize()) {
         val risePx = with(LocalDensity.current) { 32.dp.roundToPx() }
-        val overlayEnter = DeckMotion.overlayEnter(lowPower, risePx)
-        val overlayExit = DeckMotion.overlayExit(lowPower, risePx)
+        val overlayEnter = DeckMotion.overlayEnter(reduceMotion, risePx)
+        val overlayExit = DeckMotion.overlayExit(reduceMotion, risePx)
         // Symmetric side padding: the camera cutout's side changes when the phone is turned the
         // other way round, and a one-sided inset would slide the whole dashboard sideways.
         Box(modifier = Modifier.fillMaxSize().symmetricSafePadding()) {
@@ -309,7 +313,7 @@ fun DashboardScreen(vm: DashboardViewModel) {
                 val screen = when { showPhone -> DeckScreen.PHONE; showNowPlaying -> DeckScreen.MUSIC; showMap -> DeckScreen.MAP; else -> DeckScreen.HOME }
                 AnimatedContent(
                     targetState = screen, modifier = outer, label = "screen",
-                    transitionSpec = { DeckMotion.screen(initialState, targetState, lowPower) },
+                    transitionSpec = { DeckMotion.screen(initialState, targetState, reduceMotion) },
                 ) { target ->
                 val m = Modifier.fillMaxSize()
                 if (target == DeckScreen.PHONE) {
@@ -663,6 +667,7 @@ fun DashboardScreen(vm: DashboardViewModel) {
 
         // Last, so nothing can cover an SOS countdown.
         SosScreen(sosUi, sosContacts.map { it.name }, onCancel = vm.sos::cancel, onDismiss = vm.sos::dismiss)
+        }
         }
     }
 }

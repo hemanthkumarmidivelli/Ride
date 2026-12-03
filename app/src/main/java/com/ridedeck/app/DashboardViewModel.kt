@@ -53,6 +53,8 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 data class GpsUi(
@@ -141,7 +143,8 @@ class DashboardViewModel(app: Application) : AndroidViewModel(app) {
     /** Chat apps seen in notifications, each with whether the driver silenced it. */
     data class MessageAppRow(val pkg: String, val label: String, val muted: Boolean)
 
-    val messageApps = MutableStateFlow(readMessageApps())
+    val messageApps = MutableStateFlow(emptyList<MessageAppRow>())
+    private var messageAppsJob: Job? = null
 
     private fun readMessageApps(): List<MessageAppRow> {
         val pm = getApplication<Application>().packageManager
@@ -152,7 +155,18 @@ class DashboardViewModel(app: Application) : AndroidViewModel(app) {
         }.sortedBy { it.label.lowercase() }
     }
 
-    fun refreshMessageApps() { messageApps.value = readMessageApps() }
+    /** Package-manager lookups are IPC: read them off the main thread and publish the rows when done. */
+    fun refreshMessageApps() {
+        messageAppsJob?.cancel()
+        messageAppsJob = viewModelScope.launch(Dispatchers.IO) {
+            val rows = readMessageApps()
+            messageApps.value = rows
+        }
+    }
+
+    init {
+        refreshMessageApps()
+    }
 
     fun setMessageAppMuted(pkg: String, muted: Boolean) {
         val now = PinnedApps.fromJson(Prefs.messageAppsMuted(getApplication<Application>()))

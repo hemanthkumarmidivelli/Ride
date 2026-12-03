@@ -13,7 +13,7 @@
     <string name="data_trips_delete_all">Tümünü sil</string>
     <string name="data_trips_delete_all_confirm_title">Tüm yolculuklar silinsin mi?</string>
     <plurals name="data_trips_delete_all_confirm_body">
-        <item quantity="one">Bu telefondaki %1$d yolculuk ve tüm GPS kayıtları kalıcı olarak silinecek. Bu işlem geri alınamaz.</item>
+        <item quantity="one">Bu telefondaki %1$d yolculuk ve GPS kaydı kalıcı olarak silinecek. Bu işlem geri alınamaz.</item>
         <item quantity="other">Bu telefondaki %1$d yolculuk ve tüm GPS kayıtları kalıcı olarak silinecek. Bu işlem geri alınamaz.</item>
     </plurals>
     <string name="data_trips_delete_all_confirm_action">Tümünü sil</string>

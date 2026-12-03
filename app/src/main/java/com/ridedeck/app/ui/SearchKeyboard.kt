@@ -27,6 +27,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -100,7 +102,9 @@ fun SearchKeyboard(
             Key(Modifier.weight(1f), onClick = onClose) {
                 Icon(Icons.Rounded.KeyboardArrowDown, stringResource(R.string.key_hide), tint = Color.White, modifier = Modifier.size(34.dp))
             }
-            Key(Modifier.weight(3.4f), onClick = { type(" ") }) { Box(Modifier.fillMaxWidth(0.5f).height(4.dp).clip(RoundedCornerShape(2.dp)).background(Color(0x66FFFFFF))) }
+            Key(Modifier.weight(3.4f), onClick = { type(" ") }, description = stringResource(R.string.key_space)) {
+                Box(Modifier.fillMaxWidth(0.5f).height(4.dp).clip(RoundedCornerShape(2.dp)).background(Color(0x66FFFFFF)))
+            }
             Key(Modifier.weight(2.2f), onClick = onSearch, color = DeckColors.Blue) {
                 Text(stringResource(R.string.search), fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Color.White)
             }
@@ -108,11 +112,12 @@ fun SearchKeyboard(
     }
 }
 
-private val KEY_HEIGHT = 54.dp
+// Driving-sized keys: the row height never drops below the 64 dp touch-target floor.
+private val KEY_HEIGHT = 64.dp
 
 @Composable
 private fun KeyLabel(text: String, size: Int = 26) {
-    Text(text, fontSize = size.sp, fontWeight = FontWeight.Medium, color = Color.White)
+    Text(text, fontSize = cappedSp(size.toFloat()), fontWeight = FontWeight.Medium, color = Color.White)
 }
 
 @Composable
@@ -122,12 +127,14 @@ private fun Key(
     onLongClick: (() -> Unit)? = null,
     color: Color = Color(0xFF2C2C2E),
     highlight: Boolean = false,
+    description: String? = null,
     content: @Composable () -> Unit,
 ) {
     Box(
         modifier = modifier.fillMaxHeight().clip(RoundedCornerShape(12.dp))
             .background(if (highlight) DeckColors.Blue else color)
-            .pressKey(enabled = true, onClick = onClick, onLongClick = onLongClick),
+            .pressKey(enabled = true, onClick = onClick, onLongClick = onLongClick)
+            .semantics { if (description != null) contentDescription = description },
         contentAlignment = Alignment.Center,
     ) { content() }
 }

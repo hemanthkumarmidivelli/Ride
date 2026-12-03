@@ -32,9 +32,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -79,6 +77,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.AlertDialog
@@ -104,7 +103,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
@@ -128,7 +126,7 @@ import com.ridedeck.app.data.NavigationController
 import com.ridedeck.app.data.Place
 import com.ridedeck.app.data.Route
 import com.ridedeck.app.data.RouteOptions
-import java.text.SimpleDateFormat
+import android.text.format.DateFormat
 import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.delay
@@ -533,11 +531,16 @@ fun MapScreen(
                 )
             }
             }
+            // The search panel prints ui.error inside the panel; every other panel (route preview,
+            // save chooser, fuel, arrival) has no error line of its own, so the chip shows it too.
+            val searchPanelShowing = chosen == null && !fuel.visible && !ui.navigating && !ui.arrived &&
+                !ui.cachedRouteNeedsNetwork && (ui.route == null || addingStop)
             MapStatusChips(
                 rerouting = ui.rerouting,
                 degraded = ui.guidanceDegraded,
                 error = ui.error,
                 navigating = ui.navigating,
+                idleError = !searchPanelShowing,
             )
             val online = rememberOnline(LocalContext.current)
             val offlineAreas by com.ridedeck.app.data.OfflineMaps.areas.collectAsStateWithLifecycle()
@@ -545,12 +548,19 @@ fun MapScreen(
             if (!online && me.hasFreshFix(System.currentTimeMillis()) && !com.ridedeck.app.data.OfflinePlan.covered(offlineAreas, GeoPoint(me.lat, me.lon))) {
                 Chip(stringResource(R.string.offline_uncovered), DeckColors.Orange)
             }
+            if (!ui.navigating) MapCredit()
         }
 
         if (ui.navigating) {
+            // While guiding the trip bar owns the bottom-left corner; the map credit sits under it
+            // so neither one is covered.
             Column(
                 modifier = Modifier.align(Alignment.BottomStart).padding(12.dp).width(panelWidth),
-            ) { TripBar(ui, onStop = requestStop) }
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                TripBar(ui, onStop = requestStop)
+                MapCredit()
+            }
         }
 
         Column(
@@ -833,6 +843,8 @@ internal fun SearchPanel(
                 }
                 items(ui.results) { place ->
                     val saved = places.any { Geo.distance(it.place.point, place.point) < SAVED_SPOT_M }
+                    val saveAction = stringResource(if (saved) R.string.save_place_remove_desc else R.string.save_place_add_desc)
+                    val saveState = stringResource(if (saved) R.string.map_state_on else R.string.map_state_off)
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(
                             modifier = Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
@@ -846,7 +858,14 @@ internal fun SearchPanel(
                         if (here != null) {
                             Text(formatDistance(Geo.distance(here, place.point).toInt()), fontSize = 14.sp, color = DeckColors.Gray, modifier = Modifier.padding(start = 6.dp))
                         }
-                        Box(Modifier.size(68.dp).hapticClickable { onSave(place) }, contentAlignment = Alignment.Center) {
+                        Box(
+                            Modifier.size(68.dp).hapticClickable(haptic = RideHaptic.Select) { onSave(place) }
+                                .semantics {
+                                    contentDescription = saveAction
+                                    stateDescription = saveState
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
                             Icon(
                                 if (saved) Icons.Rounded.Star else Icons.Rounded.StarBorder, null,
                                 tint = if (saved) DeckColors.Orange else DeckColors.Gray, modifier = Modifier.size(28.dp),
@@ -859,53 +878,71 @@ internal fun SearchPanel(
     }
 }
 
-/** The last chosen destinations as tiles, with a last tile that deletes the history. */
+/** How long the clear action keeps the history around for Undo before it really erases it. */
+private const val RECENTS_UNDO_MS = 5_000L
+
+/**
+ * The last chosen destinations as tiles, plus a clear action. Clearing hides the tiles at once and
+ * offers Undo; the history is really erased only if Undo is not tapped within the window.
+ */
 @Composable
 private fun RecentTiles(recents: List<Place>, onGo: (Place) -> Unit, onClear: () -> Unit) {
-    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        items(recents) { place ->
-            Box(
-                modifier = Modifier.height(64.dp).clip(RoundedCornerShape(14.dp)).background(DeckColors.PanelHigh)
-                    .pressClickable(onClick = { onGo(place) }).padding(horizontal = 16.dp),
-                contentAlignment = Alignment.Center,
-            ) { Text(place.name, fontSize = 17.sp, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+    var clearing by remember { mutableStateOf(false) }
+    LaunchedEffect(clearing) {
+        if (clearing) {
+            delay(RECENTS_UNDO_MS)
+            onClear()
         }
-        item {
-            Box(
-                modifier = Modifier.height(64.dp).clip(RoundedCornerShape(14.dp)).pressClickable(onClick = onClear).padding(horizontal = 16.dp),
-                contentAlignment = Alignment.Center,
-            ) { Text(stringResource(R.string.recents_clear), fontSize = 15.sp, color = DeckColors.Gray) }
+    }
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (clearing) {
+            item {
+                Row(
+                    modifier = Modifier.height(64.dp).clip(RoundedCornerShape(14.dp)).background(DeckColors.PanelHigh)
+                        .padding(start = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(stringResource(R.string.recents_cleared_undo), fontSize = 15.sp, color = DeckColors.Gray)
+                    Box(
+                        modifier = Modifier.size(64.dp).pressClickable(haptic = RideHaptic.Confirm) { clearing = false },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(stringResource(R.string.recents_undo), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = DeckColors.Blue)
+                    }
+                }
+            }
+        } else {
+            items(recents) { place ->
+                Box(
+                    modifier = Modifier.height(64.dp).clip(RoundedCornerShape(14.dp)).background(DeckColors.PanelHigh)
+                        .pressClickable(onClick = { onGo(place) }).padding(horizontal = 16.dp),
+                    contentAlignment = Alignment.Center,
+                ) { Text(place.name, fontSize = 17.sp, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            }
+            item {
+                Box(
+                    modifier = Modifier.height(64.dp).clip(RoundedCornerShape(14.dp))
+                        .pressClickable(haptic = RideHaptic.Reject) { clearing = true }.padding(horizontal = 16.dp),
+                    contentAlignment = Alignment.Center,
+                ) { Text(stringResource(R.string.recents_clear), fontSize = 15.sp, color = DeckColors.Gray) }
+            }
         }
     }
 }
 
-/** Home, work and favorites as big tiles: one tap to route, long press then tap again to delete. */
-@OptIn(ExperimentalFoundationApi::class)
+/** Home, work and favorites as big tiles: one tap to route, a visible X opens the remove confirmation. */
 @Composable
 private fun SavedTiles(places: List<SavedPlace>, onGo: (Place) -> Unit, onRemove: (SavedPlace) -> Unit) {
     var confirm by remember { mutableStateOf<SavedPlace?>(null) }
-    val haptics = rememberRideHaptics()
-    LaunchedEffect(confirm) { if (confirm != null) { delay(3000); confirm = null } }
+    val removeLabel = stringResource(R.string.delete_place_action)
     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         items(places) { sp ->
-            val pending = confirm == sp
             Row(
                 modifier = Modifier.height(68.dp).clip(RoundedCornerShape(16.dp))
-                    .background(if (pending) DeckColors.Red else DeckColors.PanelHigh)
-                    .combinedClickable(
-                        // hapticsEnabled=false: skip Compose's own long-press pulse, the explicit
-                        // RideHaptic calls below already respect the haptics settings.
-                        hapticFeedbackEnabled = false,
-                        onClick = {
-                            haptics.perform(if (pending) RideHaptic.Reject else RideHaptic.Confirm)
-                            if (pending) { onRemove(sp); confirm = null } else onGo(sp.place)
-                        },
-                        onLongClick = {
-                            haptics.perform(RideHaptic.LongPress)
-                            confirm = sp
-                        },
-                    )
-                    .padding(horizontal = 14.dp),
+                    .background(DeckColors.PanelHigh)
+                    .hapticClickable(haptic = RideHaptic.Select) { onGo(sp.place) }
+                    .padding(start = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(
@@ -918,17 +955,61 @@ private fun SavedTiles(places: List<SavedPlace>, onGo: (Place) -> Unit, onRemove
                 )
                 Column(modifier = Modifier.padding(start = 10.dp).widthIn(max = 130.dp)) {
                     Text(
-                        if (pending) stringResource(R.string.saved_delete_confirm) else savedLabel(sp),
+                        savedLabel(sp),
                         fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                     // Home/Work show their address.
                     val sub = when (sp.kind) { PlaceKind.HOME, PlaceKind.WORK -> sp.place.name; PlaceKind.FAVORITE -> "" }
-                    if (!pending && sub.isNotBlank()) {
+                    if (sub.isNotBlank()) {
                         Text(sub, fontSize = 12.sp, color = Color(0xB3FFFFFF), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
+                // A visible 64 dp delete target instead of the hidden long press; the removal itself
+                // still needs the confirmation dialog below.
+                Box(
+                    modifier = Modifier.size(64.dp).hapticClickable(haptic = RideHaptic.Reject) { confirm = sp },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Rounded.Close, removeLabel, tint = DeckColors.Gray, modifier = Modifier.size(24.dp))
+                }
             }
         }
+    }
+    val pending = confirm
+    if (pending != null) {
+        AlertDialog(
+            onDismissRequest = { confirm = null },
+            title = {
+                Text(stringResource(R.string.delete_place_confirm_title), fontWeight = FontWeight.Bold)
+            },
+            text = {
+                Text(savedLabel(pending))
+            },
+            confirmButton = {
+                PillButton(
+                    text = stringResource(R.string.delete_place_action),
+                    color = DeckColors.Red,
+                    onClick = {
+                        onRemove(pending)
+                        confirm = null
+                    },
+                    horizontalPadding = 20.dp,
+                    minHeight = 64.dp,
+                    singleLine = true,
+                )
+            },
+            dismissButton = {
+                PillButton(
+                    text = stringResource(R.string.stop_confirm_cancel),
+                    color = DeckColors.PanelHigh,
+                    onClick = { confirm = null },
+                    textColor = Color.White,
+                    horizontalPadding = 20.dp,
+                    minHeight = 64.dp,
+                    singleLine = true,
+                )
+            },
+        )
     }
 }
 
@@ -990,9 +1071,8 @@ internal fun RouteCard(
     }
     val debuggable = remember { (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0 }
     var menuOpen by remember { mutableStateOf(false) }
-    val locale = LocalLocale.current.platformLocale
     val now by rememberNowMs()
-    val eta = SimpleDateFormat("HH:mm", locale).format(Date(now + route.durationS.toLong() * 1000))
+    val eta = DateFormat.getTimeFormat(context).format(Date(now + route.durationS.toLong() * 1000))
     GlassPanel(Modifier.fillMaxWidth().testTag("map-route-card")) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
           // Everything but Start / Cancel scrolls, so the primary actions stay reachable on a short screen.
@@ -1056,17 +1136,22 @@ internal fun RouteCard(
             if (ahead.isNotEmpty()) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     ahead.forEachIndexed { i, stop ->
-                        val row = Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(RoundedCornerShape(14.dp))
-                            .background(DeckColors.PanelHigh)
                         Row(
-                            (if (ui.cachedPreview) row else row.hapticClickable(haptic = RideHaptic.Reject) { onRemoveStop(i) })
-                                .padding(horizontal = 14.dp),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp).clip(RoundedCornerShape(14.dp))
+                                .background(DeckColors.PanelHigh)
+                                .padding(start = 14.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text("${i + 1}. ${stop.name}", fontSize = 17.sp, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                            // Cached previews are read-only; editing would need a network refresh first.
+                            // Deleting a stop belongs to the 64 dp X alone, never to the whole row;
+                            // cached previews stay read-only until they are refreshed.
                             if (!ui.cachedPreview) {
-                                Icon(Icons.Rounded.Close, stringResource(R.string.apps_remove), tint = DeckColors.Gray, modifier = Modifier.size(24.dp))
+                                Box(
+                                    modifier = Modifier.size(64.dp).hapticClickable(haptic = RideHaptic.Reject) { onRemoveStop(i) },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(Icons.Rounded.Close, stringResource(R.string.remove_stop_desc), tint = DeckColors.Gray, modifier = Modifier.size(24.dp))
+                                }
                             }
                         }
                     }
@@ -1095,8 +1180,8 @@ internal fun RouteCard(
             }
             if (debuggable && !ui.cachedPreview) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OptionChip("Simüle et (x1)", false, { DebugSim.start(route, 1); onStart() }, Modifier.weight(1f))
-                    OptionChip("Simüle et (x4)", false, { DebugSim.start(route, 4); onStart() }, Modifier.weight(1f))
+                    OptionChip(stringResource(R.string.debug_sim_1x), false, { DebugSim.start(route, 1); onStart() }, Modifier.weight(1f))
+                    OptionChip(stringResource(R.string.debug_sim_4x), false, { DebugSim.start(route, 4); onStart() }, Modifier.weight(1f))
                 }
             }
             if (ahead.size < 3 && canOpenExternal && !ui.cachedPreview) OptionChip(stringResource(R.string.add_stop), false, onAddStop, Modifier.fillMaxWidth())
@@ -1481,6 +1566,7 @@ private fun FuelRow(
         modifier = Modifier.fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
             .background(if (selected) Color(0xFF174A7A) else DeckColors.PanelHigh)
+            .semantics { this.selected = selected }
             .clickable(enabled = onSelect != null) { onSelect?.invoke(place) }
             .padding(start = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1605,9 +1691,9 @@ internal fun ManeuverBanner(ui: NavUi) {
 
 @Composable
 private fun TripBar(ui: NavUi, onStop: () -> Unit) {
-    val locale = LocalLocale.current.platformLocale
+    val context = LocalContext.current
     val now by rememberNowMs()
-    val eta = SimpleDateFormat("HH:mm", locale).format(Date(now + ui.remainingS * 1000L))
+    val eta = DateFormat.getTimeFormat(context).format(Date(now + ui.remainingS * 1000L))
     GlassPanel(Modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(modifier = Modifier.weight(1f)) {
@@ -1643,15 +1729,22 @@ private fun Chip(text: String, color: Color) {
 
 /**
  * One status line under the map panel: a re-route in flight wins, then the degraded-guidance note,
- * then any other error that happens while the search panel is not on screen (for example a failed
- * stop insertion or a voice/location failure during guidance).
+ * then any other error. During guidance the error always shows; while idle it shows whenever the
+ * panel on screen has no error line of its own (search prints it inside the panel).
  */
 @Composable
-internal fun MapStatusChips(rerouting: Boolean, degraded: Boolean, error: String?, navigating: Boolean) {
+internal fun MapStatusChips(
+    rerouting: Boolean,
+    degraded: Boolean,
+    error: String?,
+    navigating: Boolean,
+    /** True when the idle panels without their own error line (preview, chooser, fuel) are showing. */
+    idleError: Boolean = false,
+) {
     when {
         rerouting -> Chip(stringResource(R.string.rerouting_chip), DeckColors.Orange)
         degraded -> Chip(stringResource(R.string.reroute_unavailable_chip), DeckColors.Red)
-        error != null && navigating -> Chip(error, DeckColors.Orange)
+        error != null && (navigating || idleError) -> Chip(error, DeckColors.Orange)
     }
 }
 
@@ -1669,15 +1762,21 @@ internal fun SpeedChip(shown: Int?, over: Boolean) {
     val value = if (shown != null) Units.speed(shown).toString() else "--"
     val unit = stringResource(if (Units.miles) R.string.speed_unit_mph else R.string.speed_unit)
     val description = stringResource(R.string.speed_readout_desc, value, unit)
+    val overState = stringResource(R.string.speed_over_state)
     Column(
         modifier = Modifier.size(72.dp).clip(CircleShape).background(Color(0xE6101114)).border(1.dp, Color(0x26FFFFFF), CircleShape)
             // The number and unit are one readout for TalkBack, not two separate labels.
-            .clearAndSetSemantics { contentDescription = description },
+            .clearAndSetSemantics {
+                contentDescription = description
+                if (over) stateDescription = overState
+            },
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text(value, fontSize = 26.sp, fontWeight = FontWeight.Bold, color = if (shown == null) DeckColors.Gray else if (over) DeckColors.Red else Color.White)
-        Text(unit, fontSize = 11.sp, color = DeckColors.Gray)
+        // The 72 dp circle has a fixed budget: both lines follow the font scale only up to 115%,
+        // so a 200% font cannot clip them inside the circle.
+        Text(value, fontSize = cappedSp(26f, maxScale = 1.15f), fontWeight = FontWeight.Bold, color = if (shown == null) DeckColors.Gray else if (over) DeckColors.Red else Color.White)
+        Text(unit, fontSize = cappedSp(11f, maxScale = 1.15f), color = DeckColors.Gray)
     }
 }
 

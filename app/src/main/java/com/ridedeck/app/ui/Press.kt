@@ -7,6 +7,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -32,6 +33,8 @@ fun Modifier.pressClickable(
     onLongClick: (() -> Unit)? = null,
     onLongClickLabel: String? = null,
     role: Role? = Role.Button,
+    /** Non-null makes this a selectable tab: selected state and click share one semantics node. */
+    selected: Boolean? = null,
     pressedScale: Float = 0.92f,
     interactionSource: MutableInteractionSource? = null,
     onClick: () -> Unit,
@@ -40,28 +43,43 @@ fun Modifier.pressClickable(
     val pressed by source.collectIsPressedAsState()
     val focused by source.collectIsFocusedAsState()
     val haptics = rememberRideHaptics()
+    // "Remove animations" must also stop the press squeeze, not just the screen transitions.
+    val reduce = LocalReduceMotion.current
     val scale by animateFloatAsState(
-        if (pressed) pressedScale else 1f,
+        if (pressed && !reduce) pressedScale else 1f,
         spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
         label = "press",
     )
+    val base = this.graphicsLayer { scaleX = scale; scaleY = scale }
     // hapticFeedbackEnabled=false: Compose's own long-press pulse ignores the in-app switch; the
     // single RideHaptic.LongPress below already respects Prefs plus system and view haptics.
-    this.graphicsLayer { scaleX = scale; scaleY = scale }.combinedClickable(
-        hapticFeedbackEnabled = false,
-        interactionSource = source, indication = null, enabled = enabled, role = role,
-        onClick = {
-            haptics.perform(haptic)
-            onClick()
-        },
-        onLongClick = if (onLongClick != null) {
-            {
-                haptics.perform(RideHaptic.LongPress)
-                onLongClick()
-            }
-        } else null,
-        onLongClickLabel = onLongClickLabel,
-    ).focusRing(enabled && focused, LocalDeckPalette.current.text)
+    val click = if (selected != null) {
+        base.selectable(
+            selected = selected,
+            interactionSource = source, indication = null, enabled = enabled, role = role,
+            onClick = {
+                haptics.perform(haptic)
+                onClick()
+            },
+        )
+    } else {
+        base.combinedClickable(
+            hapticFeedbackEnabled = false,
+            interactionSource = source, indication = null, enabled = enabled, role = role,
+            onClick = {
+                haptics.perform(haptic)
+                onClick()
+            },
+            onLongClick = if (onLongClick != null) {
+                {
+                    haptics.perform(RideHaptic.LongPress)
+                    onLongClick()
+                }
+            } else null,
+            onLongClickLabel = onLongClickLabel,
+        )
+    }
+    click.focusRing(enabled && focused, LocalDeckPalette.current.text)
 }
 
 /** A key that squeezes while pressed, with an optional long-press action. */
@@ -71,7 +89,8 @@ internal fun Modifier.pressKey(enabled: Boolean, onClick: () -> Unit, onLongClic
     val pressed by source.collectIsPressedAsState()
     val focused by source.collectIsFocusedAsState()
     val haptics = rememberRideHaptics()
-    val scale by animateFloatAsState(if (pressed) 0.94f else 1f, label = "key")
+    val reduce = LocalReduceMotion.current
+    val scale by animateFloatAsState(if (pressed && !reduce) 0.94f else 1f, label = "key")
     this.graphicsLayer { scaleX = scale; scaleY = scale }
         .combinedClickable(
             hapticFeedbackEnabled = false,

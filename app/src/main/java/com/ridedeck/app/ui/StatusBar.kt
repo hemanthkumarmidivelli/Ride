@@ -1,10 +1,13 @@
 package com.ridedeck.app.ui
 
+import android.text.format.DateFormat
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -16,6 +19,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
@@ -24,15 +28,15 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.platform.LocalLocale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.ridedeck.app.R
 import com.ridedeck.app.data.BatteryState
-import java.text.SimpleDateFormat
 import java.util.Date
 import kotlinx.coroutines.delay
 
@@ -49,14 +53,16 @@ fun rememberNowMs(intervalMs: Long = 15_000L): androidx.compose.runtime.State<Lo
 /** CarPlay-style clock + battery readout at the bottom of the dock. */
 @Composable
 fun DockStatus(battery: BatteryState) {
-    val locale = LocalLocale.current.platformLocale
+    val context = LocalContext.current
+    val timeFormat = remember(context) { DateFormat.getTimeFormat(context) }
     val now by produceState(System.currentTimeMillis()) {
         while (true) {
             value = System.currentTimeMillis()
             delay(1000)
         }
     }
-    val time = SimpleDateFormat("HH:mm", locale).format(Date(now))
+    // The system format, not a hardcoded 24-hour clock: 12/24-hour is a user setting.
+    val time = timeFormat.format(Date(now))
     val palette = LocalDeckPalette.current
     val tempColor = when {
         battery.tempC >= 45f -> dangerColor(palette)
@@ -76,8 +82,16 @@ fun DockStatus(battery: BatteryState) {
         },
         level,
     )
-    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.testTag("dock-status")) {
-        Text(time, fontSize = cappedSp(26f), fontWeight = FontWeight.Bold, color = palette.text, maxLines = 1, softWrap = false)
+    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth().testTag("dock-status")) {
+        // Auto-size keeps "12:03 AM" (and long locale formats) inside the 96 dp rail at any font scale.
+        Text(
+            time,
+            autoSize = TextAutoSize.StepBased(minFontSize = 10.sp, maxFontSize = 26.sp),
+            fontWeight = FontWeight.Bold,
+            color = palette.text,
+            maxLines = 1,
+            softWrap = false,
+        )
         Row(
             modifier = Modifier.clearAndSetSemantics { contentDescription = description },
             verticalAlignment = Alignment.CenterVertically,

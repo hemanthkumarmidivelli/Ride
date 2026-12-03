@@ -3,6 +3,8 @@ package com.ridedeck.app.ui
 import android.os.SystemClock
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
@@ -62,6 +64,7 @@ import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -97,6 +100,10 @@ fun NowPlayingScreen(
     onResumeLast: () -> Unit = { media.resumeLast() },
 ) {
     val palette = LocalDeckPalette.current
+    // The dashboard already combines thermal low power with the system setting; a standalone or
+    // preview use still honours Android's reduced-motion switch.
+    val reduce = LocalReduceMotion.current || rememberSystemReduceMotion()
+    CompositionLocalProvider(LocalReduceMotion provides reduce) {
     val tint = rememberMediaTint(state, palette)
     Box(
         modifier = modifier
@@ -207,6 +214,7 @@ fun NowPlayingScreen(
             }
         }
     }
+    }
 }
 
 /** Album art: swipe it sideways for the next or previous track; it eases back and shrinks a little while paused. */
@@ -214,15 +222,17 @@ fun NowPlayingScreen(
 private fun Cover(state: MediaState, direction: () -> Int, onNext: () -> Unit, onPrevious: () -> Unit) {
     val palette = LocalDeckPalette.current
     val haptics = rememberRideHaptics()
+    val reduce = LocalReduceMotion.current
     var drag by remember { mutableFloatStateOf(0f) }
-    val offset by animateFloatAsState(drag, spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessMedium), label = "swipe")
-    val scale by animateFloatAsState(if (state.playing) 1f else 0.93f, spring(stiffness = Spring.StiffnessLow), label = "cover")
+    // Reduced motion: the cover follows the finger 1:1 but does not spring back or breathe.
+    val offset by animateFloatAsState(if (reduce) 0f else drag, spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessMedium), label = "swipe")
+    val scale by animateFloatAsState(if (state.playing || reduce) 1f else 0.93f, spring(stiffness = Spring.StiffnessLow), label = "cover")
     val threshold = with(LocalDensity.current) { 80.dp.toPx() }
     Box(
         modifier = Modifier
             .fillMaxHeight(0.86f)
             .aspectRatio(1f)
-            .graphicsLayer { translationX = offset; scaleX = scale; scaleY = scale }
+            .graphicsLayer { translationX = if (reduce) drag else offset; scaleX = scale; scaleY = scale }
             .clip(RoundedCornerShape(24.dp))
             .background(DeckColors.CardHigh)
             .pointerInput(state.hasSession) {
@@ -256,10 +266,17 @@ private fun Cover(state: MediaState, direction: () -> Int, onNext: () -> Unit, o
 @Composable
 private fun TrackTitle(state: MediaState) {
     val palette = LocalDeckPalette.current
+    val reduce = LocalReduceMotion.current
     Row(verticalAlignment = Alignment.Top) {
         AnimatedContent(
             targetState = state.title to state.artist,
-            transitionSpec = { (fadeIn(tween(350)) + slideInVertically(tween(350)) { it / 4 }) togetherWith fadeOut(tween(200)) },
+            transitionSpec = {
+                if (reduce) {
+                    EnterTransition.None togetherWith ExitTransition.None
+                } else {
+                    (fadeIn(tween(350)) + slideInVertically(tween(350)) { it / 4 }) togetherWith fadeOut(tween(200))
+                }
+            },
             modifier = Modifier.weight(1f, fill = false),
             label = "title",
         ) { (title, artist) ->
@@ -278,18 +295,24 @@ private fun TrackTitle(state: MediaState) {
     }
 }
 
-/** Three bars that bounce while music plays. */
+/** Three bars that bounce while music plays; with reduced motion they stay still. */
 @Composable
 internal fun Equalizer(modifier: Modifier = Modifier) {
-    val transition = rememberInfiniteTransition(label = "eq")
     val color = LocalDeckPalette.current.text
+    val reduce = LocalReduceMotion.current
+    val transition = if (reduce) null else rememberInfiniteTransition(label = "eq")
     Row(modifier.height(24.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.Bottom) {
         listOf(420, 560, 700).forEachIndexed { i, ms ->
-            val h by transition.animateFloat(
-                0.25f, 1f,
-                infiniteRepeatable(tween(ms, easing = LinearEasing), RepeatMode.Reverse, StartOffset(i * 120)),
-                label = "bar$i",
-            )
+            val h = if (transition == null) {
+                // A readable static profile instead of a repeating animation.
+                0.45f + i * 0.18f
+            } else {
+                transition.animateFloat(
+                    0.25f, 1f,
+                    infiniteRepeatable(tween(ms, easing = LinearEasing), RepeatMode.Reverse, StartOffset(i * 120)),
+                    label = "bar$i",
+                ).value
+            }
             // Scaled in the draw phase: animating the height asked for a new layout on every frame.
             Box(
                 Modifier.width(5.dp).fillMaxHeight()
@@ -376,6 +399,7 @@ private fun RoundButton(
     haptic: RideHaptic = RideHaptic.Tap,
     onClick: () -> Unit,
 ) {
+    val reduce = LocalReduceMotion.current
     Box(
         modifier = Modifier
             .pressClickable(enabled = enabled, haptic = haptic, onClick = onClick)
@@ -384,7 +408,7 @@ private fun RoundButton(
             .background(background),
         contentAlignment = Alignment.Center,
     ) {
-        Crossfade(icon, animationSpec = tween(200), label = "icon") { shown ->
+        Crossfade(icon, animationSpec = tween(if (reduce) 0 else 200), label = "icon") { shown ->
             Icon(
                 shown, description,
                 tint = (if (dark) LocalDeckPalette.current.onStrong else LocalDeckPalette.current.text).copy(alpha = if (enabled) 1f else 0.35f),
