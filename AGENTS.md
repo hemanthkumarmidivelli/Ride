@@ -16,5 +16,5 @@ Android Kotlin/Compose araç içi sürüş paneli (CarPlay/Android Auto'dan ilha
 
 ## Git ve yayın
 
-- Genel doğrulama, commit/push, gizli dosya ve mağaza kuralları çalışma alanı kökündeki `AGENTS.md` (`../AGENTS.md`) içindedir; doğrulanmış değişiklikleri `python3 teslim.py --deliver ridedeck --paths <dosya...> --message "<conventional>"` ile teslim et.
+- Genel doğrulama, commit/push, gizli dosya ve mağaza kuralları çalışma alanı kökündeki `AGENTS.md` (`../AGENTS.md`) içindedir; doğrulanmış değişiklikleri `py -3 teslim.py --deliver ridedeck --paths <dosya...> --message "<conventional>"` (WSL/Linux: `python3`) ile teslim et.
 - Mevcut dalı ve kullanıcı değişikliklerini koru; test başarısızken commit/push yapma. Otomatik `switch`, `pull`, sürüm artırma, etiket veya release oluşturma; mağaza yayını açık talimat gerektirir.
